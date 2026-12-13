@@ -7,7 +7,8 @@
 - M5 optimizations cover Full, Lite and both Reduced Grid modes.
 - MFXSwitch adds provider discovery and optional model selection for macOS.
   The iOS SDK includes a static library, headers and upscaler resources.
-- The prebuilt CrossOver installer includes the runtime and optional panel.
+- Both app downloads include the CrossOver installer, runtime and optional panel.
+- The updated v4.8 build registers this fork under its own MFXSwitch provider ID.
 
 [Downloads and upgrade instructions](docs/releases/v4.8.md).
 

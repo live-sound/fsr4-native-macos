@@ -7,9 +7,14 @@ routes upscaling through MetalFX, where FSR4Mac applies the selected mode.
 ## Prebuilt installer
 
 In FSR4Mac choose your bottle, enable the optional panel and click **Install**.
-Alternatively, unpack a release ZIP containing `CrossOver/fsr4-bottle`. Quit all
-bottles sharing the CrossOver app before installing, updating or removing.
-Run these commands from the unpacked directory, replacing Steam with the bottle name.
+Quit all bottles sharing the CrossOver app before installing, updating or removing.
+Both v4.8 app downloads include CrossOver support.
+
+### Optional command line installer
+
+The commands below apply only to a standalone package built with
+`tools/crossover/package_release.py`. Run them from the unpacked directory,
+replacing Steam with the bottle name.
 
 ~~~sh
 bottle="$HOME/Library/Application Support/CrossOver/Bottles/Steam/cxbottle.conf"

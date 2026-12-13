@@ -109,7 +109,7 @@ def release(version, out):
         run("hdiutil", "verify", dmg)
         if revision() != commit:
             raise SystemExit("Git revision changed during the build")
-        artifacts = [dmg, launcher, crossover]
+        artifacts = [dmg, launcher]
         sums = stage / "SHA256SUMS"
         sums.write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
                                 for p in artifacts))

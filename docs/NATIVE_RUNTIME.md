@@ -67,9 +67,9 @@ conflicting IDs. The ZIP check always uses the destination passed to
 The version is an example. The release target runs the installer tests and
 builds from the current commit. It validates the extracted app signature,
 universal libraries, manifests, Mac override modes, iOS linking and resource
-copy, compares the CrossOver ZIP with the embedded payload and verifies the
-DMG. It writes `FSR4-Installer-v4.8.dmg`, `FSR4-Mac-v4.8.zip`,
-`fsr4-mac-v4.8-crossover.zip` and `SHA256SUMS` under `dist/release/`.
+copy, compares the embedded CrossOver files with a temporary test package
+and verifies the DMG. It writes `FSR4-Installer-v4.8.dmg`, `FSR4-Mac-v4.8.zip`
+and `SHA256SUMS` under `dist/release/`.
 The app in the DMG and Mac ZIP includes the iOS SDK. ANR assets are imported
 separately. Signing is ad hoc. The command does not notarize, tag or publish.
 
