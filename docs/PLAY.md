@@ -4,6 +4,12 @@
 Move **FSR4Mac** to **Applications**, open it and choose **FSR 4 Full** or
 **FSR 4 Lite**.
 
+FSR4Mac isn’t notarized. If macOS says Apple can’t verify the app on
+first launch, proceed only if you trust the download and are sure it hasn’t
+been altered. Open **System Settings → Privacy & Security**.
+Scroll down to FSR4Mac, click **Open Anyway**, then confirm with **Open**.
+[Apple’s instructions](https://support.apple.com/en-us/102445)
+
 Find your game or CrossOver bottle in the list. If it’s missing, check **All**,
 then use **Add** to select a Mac game, a folder of Mac games, or a CrossOver
 bottle folder containing `cxbottle.conf`.
