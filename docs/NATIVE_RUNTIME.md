@@ -17,7 +17,7 @@ and Ultra Performance networks and all 16 combinations of the four binary
 input flags for linear color. The unified game and bottle list launches Mac games directly and
 offers a per-game Steam helper under `Contents/Helpers/FSR4Steam`. The helper
 replaces its process with the game and passes through Steam’s arguments. FSR4Mac can be closed
-once setup is complete. See [Steam setup](PLAY.md#mac-game-on-steam).
+once setup is complete. See [Steam setup](PLAY.md#steam-games).
 
 Development builds derive the MFXSwitch ID from `GITHUB_REPOSITORY` or the
 GitHub fetch URL of `origin` and append `.local`. Without either, the ID is
