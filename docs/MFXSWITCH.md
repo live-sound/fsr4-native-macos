@@ -157,7 +157,7 @@ updates, installation moves and repository transfers so saved preferences surviv
   "schemaVersion": 1,
   "id": "io.github.uzenupozitiv4ik.fsr4-native-macos",
   "name": "FSR4Mac",
-  "version": "4.7",
+  "version": "4.8",
   "kind": "manager",
   "overrides": [
     "temporal-upscaling",

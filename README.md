@@ -1,6 +1,6 @@
 # fsr4-mac
 
-`FSR4-MAC  /  NATIVE METAL  /  APPLE SILICON  /  v4.7`
+`FSR4-MAC  /  NATIVE METAL  /  APPLE SILICON  /  v4.8`
 
 Use **FSR 4.1.1 Full** or **FSR 4.1.2 INT8 Lite** in games that use MetalFX
 Temporal on Apple Silicon. The project also includes a standalone benchmark
@@ -41,9 +41,9 @@ Use the button on each row. **Add** lets you choose a game, scan a game folder o
 add a bottle. **Refresh List** rescans those locations. Choose **All** to include
 games where FSR4Mac could not detect a supported upscaler.
 
-These instructions cover the [upcoming FSR4Mac release](docs/releases/unreleased.md).
-Published v4.7 builds predate the unified list. For testing, use a
-[current manager build](docs/NATIVE_RUNTIME.md#manager-build).
+[Download FSR4Mac v4.8](https://github.com/pikandchute/fsr4-native-macos/releases/tag/crossover-v4.8)
+and move the app to Applications before opening it. See the [upgrade guide](docs/releases/v4.8.md)
+for existing Steam, NotProton and CrossOver installations.
 
 | Where you play | First use | In-game setting |
 | --- | --- | --- |
@@ -422,10 +422,10 @@ make test-fsr-pre-m5        # forced SIMD and exact Winograd
 ```
 
 See the [test environment and release checks](docs/NATIVE_RUNTIME.md#release-checks).
-Build the FSR4Mac manager and DMG with `make installer INSTALLER_VERSION=v4.7`.
+Build the FSR4Mac manager and DMG with `make installer INSTALLER_VERSION=v4.8`.
 For the [verified release package](docs/NATIVE_RUNTIME.md#release-build), including
 the iOS SDK, Mac ZIP, DMG, CrossOver ZIP and checksums, run
-`make release INSTALLER_VERSION=v4.7` from a clean, prepared checkout.
+`make release INSTALLER_VERSION=v4.8` from a clean, prepared checkout.
 
 ---
 
@@ -450,6 +450,8 @@ the iOS SDK, Mac ZIP, DMG, CrossOver ZIP and checksums, run
 
 | Release notes | |
 | --- | --- |
+| **v4.8** FSR4Mac manager, MFXSwitch, iOS SDK and M5 upscaling optimizations | [docs/releases/v4.8.md](docs/releases/v4.8.md) |
+| **v4.7** Display sync, frame pacing, anisotropic filtering and ANR updates | [docs/releases/v4.7.md](docs/releases/v4.7.md) |
 | **v4.6** Reduced-Grid Beta 3 (edge fix, any ratio, display/jittered MV, /5 grid) | [docs/releases/v4.6.md](docs/releases/v4.6.md) |
 | **v4.5** Reduced-Grid Beta 2, simplified FSR4 Panel & ANR live/accuracy fixes | [docs/releases/v4.5.md](docs/releases/v4.5.md) |
 | **v4.4** Reduced-Grid Lossy (default for Lossy modes), ANR NAX & FSR 4.1.x speedups | [docs/releases/v4.4.md](docs/releases/v4.4.md) |

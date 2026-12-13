@@ -1,5 +1,16 @@
 # Releases
 
+## v4.8 (2026-12-13)
+
+- FSR4Mac manages native games, Steam, NotProton and CrossOver bottles.
+  Switch upscalers during play and see resolution, FPS and GPU time.
+- M5 optimizations cover Full, Lite and both Reduced Grid modes.
+- MFXSwitch adds provider discovery and optional model selection for macOS.
+  The iOS SDK includes a static library, headers and upscaler resources.
+- The prebuilt CrossOver installer includes the runtime and optional panel.
+
+[Downloads and upgrade instructions](docs/releases/v4.8.md).
+
 ## v4.7 (2026-12-06)
 
 Adds live **Display Sync (Force VSync)**, **Auto VRR (ProMotion / FreeSync)**

@@ -427,7 +427,7 @@ clean:
 
 # Installer app (tools/installer): SwiftUI launcher with the shared Swift bottle installer.
 INSTALLER_CORE := $(filter-out %/App.swift %/ContentView.swift %/NotProtonView.swift %/FrameGeneration.swift,$(wildcard tools/installer/Sources/*.swift))
-INSTALLER_VERSION ?= dev
+INSTALLER_VERSION ?= v4.8
 
 .PHONY: release
 release:
