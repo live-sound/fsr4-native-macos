@@ -1,100 +1,37 @@
 # Integrate FSR 4 into a launcher or game
 
-A launcher starts the game with a library. A recompiled game or emulator can
-load it directly. Choose the path that reaches the process creating the scaler.
+[MFXSwitch](MFXSWITCH.md) lets games and launchers use the player’s chosen MetalFX provider.
+On macOS, a separately installed provider lets developers support models whose weights they
+can’t redistribute. FSR4Mac registers as a provider when opened.
 
-| What you build | Where to integrate |
+| What you build | What to do |
 | --- | --- |
-| Mac launcher that starts a game directly | [Pass the library to the game process](#mac-launchers) before launch. |
-| Recompiled game, emulator or engine with its own renderer | [Load the library in the renderer](#mac-renderers) before creating a scaler. |
-| Launcher that hands off to Steam or a compatibility tool | [Use the launch option or plugin](#steam-and-compatibility-tools) that reaches the game. |
-| IPA builder | [Link the iOS SDK](#ios-ipa-builders) at build time and submit frames from the renderer. |
+| Mac launcher or compatibility tool | Pass the library path to the game at launch. |
+| Mac game, recomp or emulator | Load the library before the renderer creates its first MetalFX object. |
+| iOS IPA builder | Link the provider at build time and submit frames from the renderer. |
 
-On macOS, keep using **MetalFX Temporal**. Supply the usual color, depth,
-motion vectors, jitter, exposure and reset state. FSR4Mac intercepts the
-scaler and falls back to MetalFX when it declines a frame. Spatial scaling
-alone or a final image without motion data is insufficient.
-
-## Find the macOS provider
-
-[MFXSwitch](MFXSWITCH.md) lets a host follow the user's choice of provider.
-FSR4Mac registers its provider when opened. For a direct FSR4Mac integration,
-see [app bundle discovery](NATIVE_RUNTIME.md#direct-fsr-4-discovery).
-
-Remember opt-outs per game. If enabled, resolve the provider at each launch.
-Use the normal renderer if discovery fails. Check the user registry first.
-Only an absent entry allows a machine-wide default to take effect.
-
-The Swift example below resolves the default for temporal upscaling.
-It accepts a library inside the provider folder or the same app's
-`Contents/Frameworks/`. Check the rendering process's architecture and
-library validation policy before loading. For processes with extra privileges,
-pass an `authorize` callback following the [dylib trust guidance](MFXSWITCH.md#dylib-trust).
-
-<details>
-<summary>Swift example for resolving the default provider</summary>
-
-```swift
-import Foundation
-import Darwin
-
-func defaultMFXSwitchLibrary(authorize: (URL) -> Bool = { _ in true }) -> URL? {
-    let user = URL.applicationSupportDirectory.appendingPathComponent("MFXSwitch/default")
-    let machine = URL(fileURLWithPath: "/Library/Application Support/MFXSwitch/default")
-    var info = stat()
-    let entry: URL
-    if lstat(user.path, &info) == 0 {
-        entry = user
-    } else {
-        guard errno == ENOENT else { return nil }
-        entry = machine
-    }
-    guard let key = try? FileManager.default.destinationOfSymbolicLink(atPath: entry.path),
-          key.hasPrefix("providers/"), key.split(separator: "/").count == 2 else { return nil }
-    let folder = entry.resolvingSymlinksInPath()
-    struct Manifest: Decodable {
-        let id: String
-        let schemaVersion: Int
-        let overrides: [String]
-    }
-    guard let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
-          let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
-          manifest.schemaVersion == 1, key == "providers/" + manifest.id,
-          manifest.overrides.contains("temporal-upscaling"),
-          ![".", ".."].contains(manifest.id) else { return nil }
-    let library = folder.appendingPathComponent("lib/libMFXSwitch.dylib").resolvingSymlinksInPath()
-    let resources = folder.deletingLastPathComponent()
-    let contents = resources.deletingLastPathComponent()
-    let embedded = resources.lastPathComponent == "Resources" && contents.lastPathComponent == "Contents" &&
-        contents.deletingLastPathComponent().pathExtension == "app" &&
-        library.path.hasPrefix(contents.appendingPathComponent("Frameworks").path + "/")
-    guard embedded || library.path.hasPrefix(folder.path + "/"), !library.path.contains(":"),
-          FileManager.default.isReadableFile(atPath: library.path),
-          authorize(library) else { return nil }
-    return library
-}
-```
-
-</details>
+On macOS, [find the default provider](MFXSWITCH.md#discovery-on-macos) at each launch and
+resolve `default/lib/libMFXSwitch.dylib` to an absolute path. Apply the
+[library trust guidance](MFXSWITCH.md#dylib-trust) to that path. If no provider is available
+or the player opts out, start the game normally.
 
 ## Mac launchers
 
-Call `configureGame` with the resolved URL before `try game.run()`. Preserve
-other libraries such as the Steam overlay. Only use this path for games that
-allow external libraries. Offer a normal launch if preloading prevents startup.
+Set `DYLD_INSERT_LIBRARIES` on the process that will create the MetalFX scaler. If a launcher
+or compatibility tool starts several processes, pass the resolved library path to the one that
+renders the game. Preserve existing entries such as the Steam overlay. In this example, pass
+`nil` to launch without the provider.
 
 ```swift
-func configureGame(_ game: Process, library: URL) {
-    var env = game.environment ?? ProcessInfo.processInfo.environment
-    let existing = (env["DYLD_INSERT_LIBRARIES"] ?? "").split(separator: ":").map(String.init)
-    env["DYLD_INSERT_LIBRARIES"] = ([library.path] + existing.filter { $0 != library.path })
-        .joined(separator: ":")
-    game.environment = env
-}
+import Foundation
 
-func launch(_ game: Process, enabled: Bool) throws {
-    if enabled, let library = defaultMFXSwitchLibrary() {
-        configureGame(game, library: library)
+func launch(_ game: Process, resolvedLibrary: URL?) throws {
+    if let path = resolvedLibrary?.path, !path.contains(":") {
+        var env = game.environment ?? ProcessInfo.processInfo.environment
+        let key = "DYLD_INSERT_LIBRARIES"
+        let existing = (env[key] ?? "").split(separator: ":").map(String.init)
+        env[key] = ([path] + existing.filter { $0 != path }).joined(separator: ":")
+        game.environment = env
     }
     try game.run()
 }
@@ -102,52 +39,55 @@ func launch(_ game: Process, enabled: Bool) throws {
 
 ## Mac renderers
 
-Pass the URL from `defaultMFXSwitchLibrary()` to `loadMFXSwitchLibrary`
-once in the rendering process before creating the first scaler.
-Keep the library loaded for the process lifetime. If loading fails, continue
-using MetalFX.
+For a game, recomp or emulator that controls its own renderer, load the resolved library once
+in the rendering process. Do this before creating the first MetalFX object and keep the
+library loaded until the process exits.
 
 ```swift
-func loadMFXSwitchLibrary(_ library: URL) -> UnsafeMutableRawPointer? {
-    if let handle = dlopen(library.path, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST) { return handle }
-    if let error = dlerror() { NSLog("MFXSwitch: %@", String(cString: error)) }
-    return nil
+import Darwin
+import Foundation
+
+func loadProvider(_ resolvedLibrary: URL) -> UnsafeMutableRawPointer? {
+    dlopen(resolvedLibrary.path, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST)
 }
 ```
 
-**Model selection is optional.** For a picker, use the returned handle to
-[probe the C API at runtime](MFXSWITCH.md#optional-macos-upscaler-model-selection).
-Always offer **Follow provider**. Pass the selected model's `identifier` to
-`selectUpscalerModel`. Use `NULL` for the identifier to resume following the
-provider, or `"system"` for system MetalFX. Mac games submit frames through
-MetalFX regardless of selection.
+Continue using **MetalFX Temporal** with the same inputs and reset signals. FSR4Mac intercepts
+those calls. If `dlopen` returns `nil`, the same code uses system MetalFX. A renderer that
+only supplies a final image needs to add temporal inputs such as depth and motion vectors
+first.
 
-## Steam and compatibility tools
+Most Mac games can follow the model selected in FSR4Mac. For an optional in-game picker, use
+the library handle to
+[check the optional C API](MFXSWITCH.md#optional-macos-upscaler-model-selection) and keep
+**Follow provider** as the default.
 
-If another tool creates the game process, use that tool's integration.
-For [native Steam games](PLAY.md#mac-game-on-steam), use the game's launch
-option. For Windows games, use the [NotProton plugin](PLAY.md#windows-game-on-steam-with-notproton)
-or [CrossOver bottle](PLAY.md#windows-game-in-crossover). The compatibility
-layer must translate DLSS Super Resolution to MetalFX Temporal.
-
-## Verify a Mac integration
-
-With FSR 4 selected, check the renderer's stderr for `[fsr4] loaded pid=` in
-the game process. During gameplay, `4.1.1 encoded owner=` (Full) or
-`4.1.2 encoded owner=` (Lite) confirms that the provider encoded a frame.
-Test with the integration disabled and with no provider registered. Both
-cases should use system MetalFX.
+**Verify either Mac integration.** Select FSR 4 Full or Lite and enable temporal upscaling in
+the game. In the rendering process’s log, `loaded pid=` confirms the library loaded. Look for
+`4.1.1 encoded owner=` (Full) or `4.1.2 encoded owner=` (Lite) to confirm it processed a
+frame.
 
 ## iOS IPA builders
 
-1. Resolve the chosen provider once per build and check the [iOS SDK metadata](MFXSWITCH.md#optional-ios-static-libraries).
-   Use `ios.upscalerModels` for an iOS preview. The Mac catalog can differ.
-2. Link `iOS/lib/libMFXSwitch.a` with Foundation, Metal, libc++ and zlib.
-   Include `mfxswitch.h` from `iOS/include`. Copy `iOS/Resources/` intact
-   into the app bundle.
-3. At startup, [query the linked upscalers](NATIVE_RUNTIME.md#querying-upscaler-models).
-   Pass the absolute path of the bundled resources and the selected ID to
-   `selectUpscalerModel` before rendering. For system MetalFX, skip configuration.
-4. [Submit frames](MFXSWITCH.md#submitting-frames-on-ios) with `api->encode`.
-   If the provider declines a frame, invalidate its history and use MetalFX
-   with the original inputs. Release owner state when retiring the scaler.
+1. **Choose the provider when building the IPA.** Check the
+   [iOS manifest fields](MFXSWITCH.md#ios-manifest-fields). If the default has no iOS SDK,
+   offer another registered provider. Changing the Mac default later won’t change an installed
+   IPA.
+2. **Bundle the provider library.** Link `iOS/lib/libMFXSwitch.a` and include
+   `iOS/include/mfxswitch.h`. Copy `iOS/Resources/` into the app bundle, preserving its
+   contents and directory structure. For FSR4Mac, link Foundation, Metal, libc++ and zlib. See
+   the [build instructions](NATIVE_RUNTIME.md#ios-static-library).
+3. **Check the API at startup.** Verify that the
+   [frame submission callbacks](MFXSWITCH.md#api-compatibility) are available. If any are
+   missing, use system MetalFX.
+4. **Add an in-game model picker.** iOS has no system-wide MFXSwitch model selector. When the
+   [model selection callbacks](MFXSWITCH.md#model-selection-on-ios) are available,
+   [list the provider’s upscalers](NATIVE_RUNTIME.md#querying-upscaler-models) and save the
+   player’s choice. Before rendering, call `selectUpscalerModel` with the absolute path to the
+   bundled copy of `iOS/Resources/` and the selected model ID.
+5. **Submit each frame.** Fill in `MFXSwitchFrameV1` and call `api->encode`. If the provider
+   declines the frame, invalidate its history and submit the original inputs to system
+   MetalFX. See [frame submission and cleanup](MFXSWITCH.md#submitting-frames-on-ios).
+
+**Verify on iOS.** On the device, confirm that `encode` returns `1` during gameplay. Test the
+system MetalFX path separately with the provider disabled.
