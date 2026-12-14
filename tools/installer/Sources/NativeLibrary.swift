@@ -124,23 +124,24 @@ final class NativeLibrary {
     }
 
     // A game may have updated since the last scan.
-    private func checkedGame(_ target: NativeGame) -> NativeGame? {
+    private func checkedGame(_ target: NativeGame) -> (game: NativeGame, sandboxed: Bool)? {
         guard let game = visible.first(where: { $0.id == target.id }), !game.signing.unsupported, launch.ready else { return nil }
         if let id = game.steamID, NativeGames.compatibilityIDs(NativeGames.steam)?.contains(id) != false {
             refresh()
             return nil
         }
-        guard GameSigning.inspect(game.executable) == game.signing else {
+        let policy = GameSigning.inspectLaunch(game.executable)
+        guard policy.signing == game.signing else {
             refresh(validate: game.id)
             return nil
         }
-        return game
+        return (game, policy.sandboxed)
     }
 
     @discardableResult
     func playInSteam(_ game: NativeGame) -> Bool {
         notice = nil
-        guard let id = checkedGame(game)?.steamID,
+        guard let id = checkedGame(game)?.game.steamID,
               let url = URL(string: "steam://rungameid/" + id), NSWorkspace.shared.open(url) else {
             notice = String(localized: "Could not open Steam.")
             return false
@@ -149,7 +150,7 @@ final class NativeLibrary {
     }
 
     func play(_ target: NativeGame) {
-        guard let game = checkedGame(target) else { return }
+        guard let (game, sandboxed) = checkedGame(target) else { return }
         guard running[game.id] == nil, !NSWorkspace.shared.runningApplications.contains(where: {
             $0.executableURL?.resolvingSymlinksInPath() == game.executable.resolvingSymlinksInPath()
         }) else {
@@ -157,9 +158,15 @@ final class NativeLibrary {
             return
         }
         let task = Process()
-        task.executableURL = game.executable
         task.currentDirectoryURL = game.executable.deletingLastPathComponent()
-        task.environment = launch.environment(ProcessInfo.processInfo.environment, steamID: game.steamID)
+        if sandboxed {
+            // The exec helper can hand off individual descriptors without changing stdio.
+            task.executableURL = launch.helper
+            task.arguments = ["--direct", game.executable.path]
+        } else {
+            task.executableURL = game.executable
+            task.environment = launch.environment(ProcessInfo.processInfo.environment, steamID: game.steamID)
+        }
         task.terminationHandler = { [weak self] process in
             Task { @MainActor in
                 self?.running[game.id] = nil

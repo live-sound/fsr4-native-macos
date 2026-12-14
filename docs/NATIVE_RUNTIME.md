@@ -95,6 +95,7 @@ The live test changes modes on a single scaler in an isolated home directory.
 app="$PWD/build/launcher/FSR4Mac.app"
 bash tests/installer/mfxswitch/test.sh "$app"
 bash tests/installer/mfxswitch/live_modes.sh "$app"
+bash tests/installer/mfxswitch/sandbox.sh "$app"
 make test-fsr41x-rg-gpu test-fsr411-reset test-fsr411-cache-gpu
 ```
 
@@ -171,8 +172,15 @@ a 64-bit monotonic timestamp. Updated hooks append the two resolutions, FPS,
 a fallback flag, mean upscale time in nanoseconds, Steam metadata and
 frame generation activity. Publication is limited
 to 10 Hz per scaler. FSR4Mac checks once a second and drops
-unlocked records after a crash. Hosts with isolated home directories may not
-be visible. Restart games after updating the hook.
+unlocked records after exit. Restart games after updating the hook.
+
+For native games with App Sandbox enabled, FSR4Mac and its Steam helper
+open the activity record and a read-only handle to the mode setting before
+the game starts. The hook inherits both handles and watches the mode file
+for changes. The manager updates this fixed-size copy in place so the handle
+stays valid across picker changes. Neither process needs to open files in
+the other’s home directory. Keep FSR4Mac in Applications so the game can
+read the bundled shaders.
 
 ## Frame generation
 

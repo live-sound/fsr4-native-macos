@@ -10,6 +10,13 @@ using namespace bench;
 int main(int argc, char **argv) {
     @autoreleasepool {
         try {
+#ifdef SANDBOX_HOST
+            auto handle = RTLD_DEFAULT;
+            require([NSHomeDirectory() containsString:@"/Containers/org.fsr4mac.SandboxFixture/"],
+                    "fixture did not launch in its own container");
+            require(getenv("FSR4_MODE_FD") == nullptr && getenv("FSR4_ACTIVITY_FD") == nullptr,
+                    "unconsumed sandbox handles");
+#else
             require(argc == 3 && [NSHomeDirectory().stringByResolvingSymlinksInPath isEqualToString:[NSString stringWithUTF8String:argv[2]].stringByResolvingSymlinksInPath], "expected isolated home");
             NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/fsr4-native-macos"];
             require([NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES
@@ -21,11 +28,15 @@ int main(int argc, char **argv) {
             selectMode(@"system");
             auto handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
             require(handle, "missing hook");
+#endif
             auto getAPI = (MFXSwitchGetAPI)dlsym(handle, "mfxswitch_get_api");
             require(getAPI && !getAPI(2), "version negotiation");
             auto api = getAPI(MFXSWITCH_ABI_V1);
             require(MFXSWITCH_HAS(api, selectUpscalerModel) && api->structSize == sizeof(MFXSwitchAPI), "macOS selection API");
-            require(MFXSWITCH_HAS(api, ignoresReactiveMask) && !api->ignoresReactiveMask(), "system mask");
+            require(MFXSWITCH_HAS(api, ignoresReactiveMask), "mask capability");
+#ifndef SANDBOX_HOST
+            require(!api->ignoresReactiveMask(), "system mask");
+#endif
             require(api->upscalerModelCount() == 4 && !api->upscalerModelAt(4), "model catalog");
             require(!strcmp(api->upscalerModelAt(0)->identifier, "mfx.amd.fsr.4.1.2"), "first model");
             require(!strcmp(api->upscalerModelAt(1)->identifier, "mfx.amd.fsr.4.1.1") &&
@@ -68,6 +79,23 @@ int main(int argc, char **argv) {
                 [s encodeToCommandBuffer:cb];
                 commit_timed(cb);
             };
+#ifdef SANDBOX_HOST
+            // The manager drives the test from outside this app's container.
+            std::vector<uint8_t> first;
+            bool race = getenv("TEST_PICKER_RACE") != nullptr;
+            for (int step = race ? 1 : 0; step <= 2; ++step) {
+                bool fsr = step == 1;
+                for (int i = 0; i < 200 && api->ignoresReactiveMask() != fsr; ++i) usleep(10000);
+                require(api->ignoresReactiveMask() == fsr, "sandbox mode did not change");
+                encode(in.color, true);
+                auto pixels = readback(queue, output, 8, true);
+                if (first.empty()) first = pixels;
+                require((pixels != first) == (fsr != race), "unexpected frame");
+                puts("frame");
+                fflush(stdout);
+                require(getchar() == '\n', "manager disconnected");
+            }
+#else
             NSString *cache = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/fsr4-native-macos/activity-v1"];
             NSString *file = [NSFileManager.defaultManager contentsOfDirectoryAtPath:cache error:NULL].firstObject;
             require(file != nil, "no activity file");
@@ -133,6 +161,7 @@ int main(int argc, char **argv) {
             printf("Process-only model, system and follow-manager selection passed\n");
             require(![outputs[@"full"] isEqual:outputs[@"V4"]], "Full and V4 produced identical output");
             require(![outputs[@"full"] isEqual:outputs[@"lite"]], "Full and Lite produced identical output");
+#endif
             return 0;
         } catch (const std::exception &e) {
             fprintf(stderr,"%s\n",e.what());

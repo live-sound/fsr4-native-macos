@@ -109,6 +109,9 @@ struct MFXSwitch {
     func setMode(_ mode: NativeMode) throws {
         try fm.createDirectory(at: modeFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(mode.rawValue.utf8).write(to: modeFile, options: .atomic)
+        if fm.fileExists(atPath: NativeMode.sandboxFile(in: support).path) {
+            try NativeMode.publishSandboxMode(in: support)
+        }
     }
 
     func registerAtLaunch() throws {
