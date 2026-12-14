@@ -1,6 +1,10 @@
 import Foundation
 import Darwin
 
+extension Notification.Name {
+    static let sandboxModeChanged = Notification.Name("org.fsr4mac.sandbox.modeChanged")
+}
+
 struct MFXSwitch {
     private let id: String
     let support: URL
@@ -109,9 +113,7 @@ struct MFXSwitch {
     func setMode(_ mode: NativeMode) throws {
         try fm.createDirectory(at: modeFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(mode.rawValue.utf8).write(to: modeFile, options: .atomic)
-        if fm.fileExists(atPath: NativeMode.sandboxFile(in: support).path) {
-            try NativeMode.publishSandboxMode(in: support)
-        }
+        NotificationCenter.default.post(name: .sandboxModeChanged, object: nil)
     }
 
     func registerAtLaunch() throws {

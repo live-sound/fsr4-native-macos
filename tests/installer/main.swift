@@ -499,6 +499,11 @@ do {
     let dir = scratch.appendingPathComponent("activity")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = dir.appendingPathComponent("\(getpid())-\(UUID().uuidString).live")
+    check(HookActivity.processID(file.lastPathComponent) == getpid(), "valid sandbox session")
+    for invalid in ["../" + file.lastPathComponent, "0-" + UUID().uuidString + ".live",
+                    file.lastPathComponent + ".mode", "123-nonsense.live", "1-../evil.live"] {
+        check(HookActivity.processID(invalid) == nil, "reject invalid sandbox notification")
+    }
     let fd = open(file.path, O_RDWR | O_CREAT | O_EXLOCK | O_EXCL, 0o600)
     precondition(fd >= 0)
     func record(_ timestamp: UInt64) {
@@ -669,19 +674,10 @@ do {
     try fsr.register()
     check(fsr.registration == .ours && fsr.current == .missing, "register without claiming default")
     check(fsr.mode == .full, "initial provider mode")
-    try fm.createDirectory(at: NativeMode.file(in: support).deletingLastPathComponent(), withIntermediateDirectories: true)
-    try NativeMode.publishSandboxMode(in: support)
-    let inherited = try FileHandle(forReadingFrom: NativeMode.sandboxFile(in: support))
     for mode in NativeMode.allCases {
         try fsr.setMode(mode)
         check(fsr.mode == mode, "persist mode " + mode.rawValue)
-        try inherited.seek(toOffset: 0)
-        let mirror = try inherited.readToEnd() ?? Data()
-        check(mirror.count == 8 && mirror.last == 0 &&
-              String(decoding: mirror.prefix(while: { $0 != 0 }), as: UTF8.self) == mode.rawValue,
-              "open sandbox descriptor follows " + mode.rawValue)
     }
-    try inherited.close()
     for mode in NativeMode.allCases {
         switch mode {
         case .system:

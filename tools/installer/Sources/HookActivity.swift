@@ -142,58 +142,179 @@ struct HookActivity: Identifiable, Equatable, Sendable {
     static func snapshot(in folder: URL = directory, now: UInt64? = nil) -> [Self] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         var hosts = [pid_t: Self]()
+        let fd = open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { return [] }
+        defer { close(fd) }
         for file in files where file.pathExtension == "live" {
-            let parts = file.deletingPathExtension().lastPathComponent.split(separator: "-", maxSplits: 1)
-            guard parts.count == 2, let pid = pid_t(parts[0]), pid > 0, UUID(uuidString: String(parts[1])) != nil else { continue }
-            let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard fd >= 0 else { continue }
-            defer { close(fd) }
-            var info = stat()
-            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid() else { continue }
-            // Only the hook holds this lock. An unlocked record survived a crash.
-            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                unlink(file.path)
-                continue
-            }
-            guard errno == EWOULDBLOCK else { continue }
-            // Legacy hooks publish only the first word, the last successful encode.
-            var record = (UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt32(0), UInt32(0),
-                          UInt64(0), UInt64(0), UInt64(0))
-            let count = withUnsafeMutableBytes(of: &record) { read(fd, $0.baseAddress, $0.count) }
-            guard count == 8 || count == 24 || count == 32 || count == 40 || count == 48 || count == 72 else { continue }
-            let (last, dimensions, fps, fallback, gpuNs, steamID, route, fgLast, fgGpuNs, fgSource) = record
-            var bytes = [CChar](repeating: 0, count: 256)
-            guard proc_name(pid, &bytes, UInt32(bytes.count)) > 0 else { continue }
-            let name = String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            let now = now ?? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
-            let age = last != 0 && last <= now ? (now - last) / 1_000_000_000 : nil
-            var fg: FrameGenerationActivity?
-            if (1...4).contains(fgSource), fgLast > 0, fgLast <= now, now - fgLast < 60_000_000_000 {
-                fg = FrameGenerationActivity(age: (now - fgLast) / 1_000_000_000, source: fgSource, gpuNs: fgGpuNs)
-            }
-            if let existing = hosts[pid], existing.lastActivity <= min(age ?? .max, fg?.age ?? .max) { continue }
-            var metrics: String?
-            if let age, age < 60, dimensions != 0 {
-                let sizes = [0, 16, 32, 48].map { UInt16(truncatingIfNeeded: dimensions >> $0) }
-                let resolution = "\(sizes[0])×\(sizes[1]) → \(sizes[2])×\(sizes[3])"
-                var text = resolution
-                if fps > 0 { text += " · \(fps) FPS" }
-                if gpuNs > 0 {
-                    let ms = (Double(gpuNs) / 1_000_000).formatted(.number.precision(.fractionLength(2)))
-                    text += " · " + String(localized: "Upscaler \(ms) ms")
-                }
-                metrics = text
-            }
-            hosts[pid] = Self(id: pid, name: name, secondsSinceFrame: age, metrics: metrics, fallback: fallback != 0,
-                              steamID: steamID, steamRoute: SteamSetupRoute(rawValue: route), session: file.lastPathComponent,
-                              frameGeneration: fg)
+            guard let host = record(file.lastPathComponent, in: fd, now: now) else { continue }
+            if let existing = hosts[host.id], existing.lastActivity <= host.lastActivity { continue }
+            hosts[host.id] = host
         }
         return hosts.values.sorted { $0.id < $1.id }
+    }
+
+    static func processID(_ session: String) -> pid_t? {
+        guard session.hasSuffix(".live") else { return nil }
+        let parts = session.dropLast(5).split(separator: "-", maxSplits: 1)
+        guard parts.count == 2, let pid = pid_t(parts[0]), pid > 0, String(pid) == parts[0],
+              let uuid = UUID(uuidString: String(parts[1])), uuid.uuidString == parts[1].uppercased() else { return nil }
+        return pid
+    }
+
+    fileprivate static func record(_ session: String, in directoryFD: Int32, now: UInt64? = nil, sandboxed: Bool = false) -> Self? {
+        guard let pid = processID(session) else { return nil }
+        let fd = openat(directoryFD, session, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid() else { return nil }
+        if sandboxed && (info.st_size != 72 || info.st_nlink != 1) { return nil }
+        // Only the hook holds this lock. An unlocked record survived a crash.
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            unlinkat(directoryFD, session, 0)
+            if sandboxed { unlinkat(directoryFD, session + ".mode", 0) }
+            return nil
+        }
+        guard errno == EWOULDBLOCK else { return nil }
+        // Legacy hooks publish only the first word, the last successful encode.
+        var record = (UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt32(0), UInt32(0),
+                      UInt64(0), UInt64(0), UInt64(0))
+        let count = withUnsafeMutableBytes(of: &record) { read(fd, $0.baseAddress, $0.count) }
+        guard count == 8 || count == 24 || count == 32 || count == 40 || count == 48 || count == 72 else { return nil }
+        let (last, dimensions, fps, fallback, gpuNs, steamID, route, fgLast, fgGpuNs, fgSource) = record
+        var bytes = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &bytes, UInt32(bytes.count)) > 0 else { return nil }
+        let name = String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        let now = now ?? clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+        let age = last != 0 && last <= now ? (now - last) / 1_000_000_000 : nil
+        var fg: FrameGenerationActivity?
+        if (1...4).contains(fgSource), fgLast > 0, fgLast <= now, now - fgLast < 60_000_000_000 {
+            fg = FrameGenerationActivity(age: (now - fgLast) / 1_000_000_000, source: fgSource, gpuNs: fgGpuNs)
+        }
+        var metrics: String?
+        if let age, age < 60, dimensions != 0 {
+            let sizes = [0, 16, 32, 48].map { UInt16(truncatingIfNeeded: dimensions >> $0) }
+            let resolution = "\(sizes[0])×\(sizes[1]) → \(sizes[2])×\(sizes[3])"
+            var text = resolution
+            if fps > 0 { text += " · \(fps) FPS" }
+            if gpuNs > 0 {
+                let ms = (Double(gpuNs) / 1_000_000).formatted(.number.precision(.fractionLength(2)))
+                text += " · " + String(localized: "Upscaler \(ms) ms")
+            }
+            metrics = text
+        }
+        return Self(id: pid, name: name, secondsSinceFrame: age, metrics: metrics, fallback: fallback != 0,
+                          steamID: steamID, steamRoute: SteamSetupRoute(rawValue: route), session: session,
+                          frameGeneration: fg)
+    }
+}
+
+// A distributed notification carries a session basename, never a filesystem
+// path. The Darwin query reaches games whose main thread is blocked.
+final class SandboxDiscovery: NSObject {
+    private let scanner: GameActivityScanner
+    private let accepts: @Sendable (pid_t) -> Bool
+
+    @MainActor init(scanner: GameActivityScanner, accepts: @escaping @Sendable (pid_t) -> Bool = { _ in true }) {
+        self.scanner = scanner
+        self.accepts = accepts
+        super.init()
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(loaded),
+            name: Notification.Name("org.fsr4mac.sandbox.loaded.v1"), object: nil, suspensionBehavior: .deliverImmediately)
+        NotificationCenter.default.addObserver(self, selector: #selector(modeChanged),
+            name: .sandboxModeChanged, object: nil)
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("org.fsr4mac.sandbox.discover.v1" as CFString), nil, nil, true)
+    }
+
+    @objc private func loaded(_ note: Notification) {
+        guard let session = note.object as? String, session.utf8.count <= 52,
+              let pid = HookActivity.processID(session), accepts(pid) else { return }
+        Task { [scanner] in await scanner.discover(session, pid: pid) }
+    }
+
+    @objc private func modeChanged(_ note: Notification) {
+        Task { [scanner] in await scanner.refreshSandboxModes() }
+    }
+
+    deinit {
+        DistributedNotificationCenter.default().removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
+    }
+}
+
+private struct SandboxSession {
+    let directory: String
+    var published: NativeMode?
+
+    init?(pid: pid_t) {
+        // A directly launched game can announce before NSWorkspace knows it.
+        var path = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
+        let executable = URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil)
+        let app = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        guard app.pathExtension == "app", let bundle = Bundle(url: app),
+              bundle.executableURL?.resolvingSymlinksInPath().path == executable.resolvingSymlinksInPath().path,
+              let id = bundle.bundleIdentifier, id.wholeMatch(of: /[a-zA-Z0-9_-]+(?:[.][a-zA-Z0-9_-]+)*/) != nil else { return nil }
+        var base = [CChar](repeating: 0, count: 4096)
+        guard (1...base.count).contains(confstr(_CS_DARWIN_USER_CACHE_DIR, &base, base.count)) else { return nil }
+        // Foundation shortens /private/var back to /var, a symlink rejected
+        // by O_NOFOLLOW_ANY. Canonicalize only the OS-owned cache prefix.
+        guard let root = realpath(base, nil) else { return nil }
+        defer { free(root) }
+        directory = String(cString: root) + "/" + id + "/fsr4-native-macos/activity-v1"
+    }
+
+    mutating func read(_ session: String, mode: NativeMode) -> HookActivity? {
+        // Never follow links through a game-controlled cache, or write through
+        // a pre-existing file. Keep operations relative to the verified directory.
+        let fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid(),
+              let host = HookActivity.record(session, in: fd, sandboxed: true) else { return nil }
+        if mode != published {
+            let tmp = UUID().uuidString
+            let out = openat(fd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            guard out >= 0 else { return host }
+            defer { close(out) }
+            let bytes = Array(mode.rawValue.utf8)
+            if write(out, bytes, bytes.count) == bytes.count, renameat(fd, tmp, fd, session + ".mode") == 0 {
+                published = mode
+            } else {
+                unlinkat(fd, tmp, 0)
+            }
+        }
+        return host
     }
 }
 
 // Only inspect a Wine process once per hook session. PIDs can be reused.
 actor GameActivityScanner {
+    private var sandbox: [String: SandboxSession] = [:]
+
+    fileprivate func discover(_ session: String, pid: pid_t) {
+        guard sandbox[session] == nil, var candidate = SandboxSession(pid: pid),
+              candidate.read(session, mode: .saved()) != nil else { return }
+        sandbox[session] = candidate
+    }
+
+    @discardableResult
+    func refreshSandboxModes() -> [HookActivity] {
+        guard !sandbox.isEmpty else { return [] }
+        let mode = NativeMode.saved()
+        var hosts = [HookActivity]()
+        for key in sandbox.keys {
+            if let host = sandbox[key]?.read(key, mode: mode) {
+                hosts.append(host)
+            } else {
+                sandbox[key] = nil
+            }
+        }
+        return hosts.sorted { $0.id < $1.id }
+    }
+
     private var matches: [String: Bool] = [:]
     private var folders: [UInt32: URL] = [:]
 
@@ -202,7 +323,7 @@ actor GameActivityScanner {
             folders = installations
             matches.removeAll()
         }
-        let hosts = HookActivity.snapshot()
+        let hosts = HookActivity.snapshot() + refreshSandboxModes()
         let sessions = Set(hosts.map(\.session))
         matches = matches.filter { sessions.contains($0.key) }
         return HookActivity.gameHosts(hosts) { host in

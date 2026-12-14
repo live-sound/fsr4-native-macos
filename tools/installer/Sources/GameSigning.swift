@@ -26,19 +26,13 @@ enum GameSigning: Equatable, Sendable {
     }
 
     static func inspect(_ executable: URL) -> Self {
-        inspectLaunch(executable).signing
-    }
-
-    static func inspectLaunch(_ executable: URL) -> (signing: Self, sandboxed: Bool) {
         // Security selects the native slice of a universal binary in this arm64 process.
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(executable as CFURL, [], &code) == errSecSuccess,
-              let code else { return (.unknown, false) }
+              let code else { return .unknown }
         var info: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-              let dict = info as NSDictionary?, let flags = dict[kSecCodeInfoFlags] as? NSNumber else { return (.unknown, false) }
-        let entitlements = dict[kSecCodeInfoEntitlementsDict] as? NSDictionary ?? [:]
-        return (evaluate(flags: SecCodeSignatureFlags(rawValue: flags.uint32Value), entitlements: entitlements),
-                entitlements["com.apple.security.app-sandbox"] as? Bool == true)
+              let dict = info as NSDictionary?, let flags = dict[kSecCodeInfoFlags] as? NSNumber else { return .unknown }
+        return evaluate(flags: SecCodeSignatureFlags(rawValue: flags.uint32Value), entitlements: dict[kSecCodeInfoEntitlementsDict] as? NSDictionary ?? [:])
     }
 }

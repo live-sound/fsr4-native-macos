@@ -130,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let activity = ActivityMonitor()
     private var installations: [UInt32: URL] = [:]
     private let scanner = GameActivityScanner()
+    private var discovery: SandboxDiscovery?
     private var statusItem: NSStatusItem?
     private final class StatusDot: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -262,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overrides.start()
         if !arguments.contains("--snapshot") {
             installStatusItem()
+            discovery = SandboxDiscovery(scanner: scanner)
             monitorActivity()
         }
         if atLogin {

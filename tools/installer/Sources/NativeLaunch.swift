@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 
 enum NativeMode: String, Sendable, CaseIterable {
     case full, fullRG, lite, liteRG, system, v3 = "V3", v4 = "V4", bbr = "BBR"
@@ -55,26 +54,6 @@ enum NativeMode: String, Sendable, CaseIterable {
     static func saved(in support: URL = .applicationSupportDirectory) -> NativeMode {
         guard let value = try? String(contentsOf: file(in: support), encoding: .utf8) else { return .full }
         return NativeMode(rawValue: value) ?? .full
-    }
-
-    // Atomic replacement of override-mode would strand an inherited descriptor on
-    // the old inode. Keep a fixed-width mirror only for sandboxed native launches.
-    static func sandboxFile(in support: URL) -> URL {
-        file(in: support).deletingLastPathComponent().appendingPathComponent("sandbox-mode-v1")
-    }
-
-    static func publishSandboxMode(in support: URL) throws {
-        let fd = open(Self.sandboxFile(in: support).path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
-        defer { close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_nlink == 1, flock(fd, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
-        // Another launch or picker change may have raced us. Always mirror the latest choice.
-        let bytes = saved(in: support).rawValue.utf8CString
-        guard bytes.count <= 8 else { throw CocoaError(.fileWriteUnknown) }
-        let padded = Array(bytes) + [CChar](repeating: 0, count: 8 - bytes.count)
-        guard pwrite(fd, padded, padded.count, 0) == padded.count else { throw CocoaError(.fileWriteUnknown) }
     }
 
     var profile: String? {

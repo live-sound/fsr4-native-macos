@@ -18,8 +18,8 @@
 #import <string.h>
 #import <unistd.h>
 #import <fcntl.h>
+#import <notify.h>
 #import <sys/mman.h>
-#import <sys/stat.h>
 #import <dispatch/dispatch.h>
 #import <stdatomic.h>
 #import <time.h>
@@ -332,39 +332,48 @@ void fsr4_fg_end(FSR4FGMonitor *monitor, id command, id sampled, unsigned source
 #endif
 
 static char activity_path[PATH_MAX];
+static NSString *sandboxModePath;
+static int discoveryToken = NOTIFY_TOKEN_INVALID;
 
-// Only the manager's sandbox launch helper supplies these. Consume them
-// once, before the game can launch child processes.
-static int inherited_file(const char *key, int access, off_t size) {
-    const char *text = getenv(key);
-    if (!text) return -1;
-    char *end;
-    long value = strtol(text, &end, 10);
-    BOOL valid = !*end && value > STDERR_FILENO && value <= INT_MAX;
-    unsetenv(key);
-    if (!valid) return -1;
-    int fd = (int)value;
-    struct stat info;
-    if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_uid != getuid() ||
-        info.st_size != size || (fcntl(fd, F_GETFL) & O_ACCMODE) != access ||
-        fcntl(fd, F_SETFD, FD_CLOEXEC)) return -1;
-    return fd;
+// The sandbox gives the game a bundle-specific Darwin cache. The manager can
+// reach this directory without opening the game's private home container.
+static NSString *sandbox_activity_directory(void) {
+    char base[PATH_MAX];
+    size_t n = confstr(_CS_DARWIN_USER_CACHE_DIR, base, sizeof(base));
+    if (!n || n > sizeof(base)) return nil;
+    NSString *cache = @(base);
+    if (![cache.lastPathComponent isEqualToString:NSBundle.mainBundle.bundleIdentifier]) return nil;
+    return [cache stringByAppendingPathComponent:@"fsr4-native-macos/activity-v1"];
 }
 
-static int open_activity(void) {
-    int inherited = inherited_file("FSR4_ACTIVITY_FD", O_RDWR, 0);
-    if (inherited >= 0) return inherited;
-    NSString *directory = [NSHomeDirectory() stringByAppendingPathComponent:
-        @"Library/Caches/fsr4-native-macos/activity-v1"];
-    if (![NSFileManager.defaultManager createDirectoryAtPath:directory
-        withIntermediateDirectories:YES attributes:nil error:NULL]) return -1;
-    NSString *file = [directory stringByAppendingFormat:@"/%d-%@.live", getpid(), NSUUID.UUID.UUIDString];
-    if (![file getFileSystemRepresentation:activity_path maxLength:sizeof(activity_path)]) return -1;
-    return open(activity_path, O_RDWR|O_CREAT|O_EXCL|O_EXLOCK|O_NONBLOCK|O_CLOEXEC, 0600);
+static void announce_activity(void) {
+    if (!sandboxModePath) return;
+    NSString *session = @(activity_path).lastPathComponent;
+    void (^announce)(void) = ^{
+        @autoreleasepool {
+            [NSDistributedNotificationCenter.defaultCenter
+                postNotificationName:@"org.fsr4mac.sandbox.loaded.v1"
+                object:session userInfo:nil deliverImmediately:YES];
+        }
+    };
+    // Subscribe before posting. A manager launched later asks us to announce
+    // again, even when the game isn't pumping the main run loop.
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    notify_register_dispatch("org.fsr4mac.sandbox.discover.v1", &discoveryToken, queue, ^(int token) {
+        announce();
+    });
+    dispatch_async(queue, announce);
 }
 
 static void start_activity(void) {
-    int fd = open_activity();
+    NSString *sandbox = sandbox_activity_directory();
+    NSString *directory = sandbox ?: [NSHomeDirectory() stringByAppendingPathComponent:
+        @"Library/Caches/fsr4-native-macos/activity-v1"];
+    if (![NSFileManager.defaultManager createDirectoryAtPath:directory
+        withIntermediateDirectories:YES attributes:nil error:NULL]) return;
+    NSString *file = [directory stringByAppendingFormat:@"/%d-%@.live", getpid(), NSUUID.UUID.UUIDString];
+    if (![file getFileSystemRepresentation:activity_path maxLength:sizeof(activity_path)]) return;
+    int fd = open(activity_path, O_RDWR|O_CREAT|O_EXCL|O_EXLOCK|O_NONBLOCK|O_CLOEXEC, 0600);
     if (fd < 0) return;
     if (ftruncate(fd, sizeof(HookActivityRecord)) == 0) {
         void *page = mmap(NULL, sizeof(HookActivityRecord), PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0);
@@ -372,17 +381,19 @@ static void start_activity(void) {
             identify_steam_game(page);
             activity = page;
             activity_fd = fd;
+            if (sandbox) sandboxModePath = [file stringByAppendingString:@".mode"];
             return;
         }
     }
-    if (*activity_path) unlink(activity_path);
+    unlink(activity_path);
     close(fd);
 }
 
 __attribute__((destructor)) static void stop_activity(void) {
     if (activity_fd < 0) return;
-    // Manager-created files are reaped by the scanner after the lock drops.
-    if (*activity_path) unlink(activity_path);
+    if (discoveryToken != NOTIFY_TOKEN_INVALID) notify_cancel(discoveryToken);
+    if (sandboxModePath) unlink(sandboxModePath.fileSystemRepresentation);
+    unlink(activity_path);
     munmap(activity, sizeof(HookActivityRecord));
     close(activity_fd);
 }
@@ -641,25 +652,15 @@ static UpscalerMode current_mode(void) {
     return mode;
 }
 
-static NSString *read_mode(int fd, NSString *path) {
-    if (path) return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
-    char name[8];
-    if (pread(fd, name, sizeof(name), 0) != sizeof(name) || name[7]) return nil;
-    return [NSString stringWithUTF8String:name];
-}
-
 static void start_global_mode(void) {
-    int fd = inherited_file("FSR4_MODE_FD", O_RDONLY, 8);
-    NSString *path = nil;
-    if (fd < 0) {
-        NSString *directory = [NSHomeDirectory() stringByAppendingPathComponent:
-            @"Library/Application Support/fsr4-native-macos"];
-        if (getenv("FSR4_BOTTLE_ASSETS")) directory = @(getenv("FSR4_ROOT"));
-        path = [directory stringByAppendingPathComponent:@"override-mode"];
-        [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES
-                                                attributes:nil error:NULL];
-        fd = open(directory.fileSystemRepresentation, O_EVTONLY | O_CLOEXEC);
-    }
+    NSString *directory = [NSHomeDirectory() stringByAppendingPathComponent:
+        @"Library/Application Support/fsr4-native-macos"];
+    if (getenv("FSR4_BOTTLE_ASSETS")) directory = @(getenv("FSR4_ROOT"));
+    if (sandboxModePath) directory = sandboxModePath.stringByDeletingLastPathComponent;
+    NSString *path = sandboxModePath ?: [directory stringByAppendingPathComponent:@"override-mode"];
+    [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES
+                                            attributes:nil error:NULL];
+    int fd = open(directory.fileSystemRepresentation, O_EVTONLY | O_CLOEXEC);
     if (fd >= 0) {
         modeWatcher = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, fd,
             DISPATCH_VNODE_WRITE | DISPATCH_VNODE_RENAME, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
@@ -667,14 +668,13 @@ static void start_global_mode(void) {
             dispatch_source_set_cancel_handler(modeWatcher, ^{ close(fd); });
             dispatch_source_set_event_handler(modeWatcher, ^{
                 @autoreleasepool {
-                    NSString *value = read_mode(fd, path);
+                    NSString *value = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
                     if (value.length) atomic_store(&requestedMode, parse_mode(value));
                 }
             });
-        }
+        } else close(fd);
     }
-    NSString *name = read_mode(fd, path);
-    if (!modeWatcher && fd >= 0) close(fd);
+    NSString *name = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
     UpscalerMode mode = parse_mode(name.length ? name : @(getenv("FSR4_GLOBAL_MODE")));
     atomic_store(&requestedMode, mode);
     atomic_store(&appliedMode, mode);
@@ -713,6 +713,7 @@ static void fsr4_hook_init(void) {
         return;
     }
     if (getenv("FSR4_GLOBAL_MODE")) start_global_mode();
+    announce_activity();
     swizzle_new(desc, @selector(newTemporalScalerWithDevice:), (IMP)hooked_new, &g_orig_new);
     swizzle_new(desc, @selector(newTemporalScalerWithDevice:compiler:), (IMP)hooked_new4, &g_orig_new4);
     }

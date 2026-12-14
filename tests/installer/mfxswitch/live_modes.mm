@@ -11,11 +11,13 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         try {
 #ifdef SANDBOX_HOST
-            auto handle = RTLD_DEFAULT;
+            auto handle = argc > 1 ? dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_FIRST) : RTLD_DEFAULT;
+            require(handle, "sandbox provider unavailable");
             require([NSHomeDirectory() containsString:@"/Containers/org.fsr4mac.SandboxFixture/"],
                     "fixture did not launch in its own container");
-            require(getenv("FSR4_MODE_FD") == nullptr && getenv("FSR4_ACTIVITY_FD") == nullptr,
-                    "unconsumed sandbox handles");
+            puts("ready");
+            fflush(stdout);
+            require(getchar() == '\n', "waiting for manager");
 #else
             require(argc == 3 && [NSHomeDirectory().stringByResolvingSymlinksInPath isEqualToString:[NSString stringWithUTF8String:argv[2]].stringByResolvingSymlinksInPath], "expected isolated home");
             NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/fsr4-native-macos"];
@@ -82,15 +84,17 @@ int main(int argc, char **argv) {
 #ifdef SANDBOX_HOST
             // The manager drives the test from outside this app's container.
             std::vector<uint8_t> first;
-            bool race = getenv("TEST_PICKER_RACE") != nullptr;
-            for (int step = race ? 1 : 0; step <= 2; ++step) {
-                bool fsr = step == 1;
+            std::vector<uint8_t> full;
+            for (int step = 0; step < 5; ++step) {
+                bool fsr = step % 2 == 1;
                 for (int i = 0; i < 200 && api->ignoresReactiveMask() != fsr; ++i) usleep(10000);
                 require(api->ignoresReactiveMask() == fsr, "sandbox mode did not change");
                 encode(in.color, true);
                 auto pixels = readback(queue, output, 8, true);
                 if (first.empty()) first = pixels;
-                require((pixels != first) == (fsr != race), "unexpected frame");
+                require((pixels != first) == fsr, "unexpected frame");
+                if (step == 1) full = pixels;
+                if (step == 3) require(pixels != full, "Lite and Full outputs matched");
                 puts("frame");
                 fflush(stdout);
                 require(getchar() == '\n', "manager disconnected");

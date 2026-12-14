@@ -174,13 +174,18 @@ frame generation activity. Publication is limited
 to 10 Hz per scaler. FSR4Mac checks once a second and drops
 unlocked records after exit. Restart games after updating the hook.
 
-For native games with App Sandbox enabled, FSR4Mac and its Steam helper
-open the activity record and a read-only handle to the mode setting before
-the game starts. The hook inherits both handles and watches the mode file
-for changes. The manager updates this fixed-size copy in place so the handle
-stays valid across picker changes. Neither process needs to open files in
-the other’s home directory. Keep FSR4Mac in Applications so the game can
-read the bundled shaders.
+For sandboxed Mac games, the hook creates its activity record under
+`fsr4-native-macos/activity-v1` in the game’s Darwin cache
+(`_CS_DARWIN_USER_CACHE_DIR`). It announces the record’s PID and UUID
+through a distributed notification. When the manager starts, it posts
+a Darwin notification so loaded hooks can announce themselves again,
+even while the game’s main thread is blocked.
+
+The manager derives the cache location from the running game’s bundle ID,
+verifies the locked record and writes the selected mode beside it. The hook
+watches that session’s mode file. The manager checks only announced sessions
+and the normal activity folder. Keep FSR4Mac in Applications so sandboxed
+games can read its shaders.
 
 ## Frame generation
 
@@ -201,8 +206,15 @@ managed bottle installs read it at startup. A background directory watcher
 picks up atomic replacements of the preference file. At the next encode the
 hook consumes the in-memory mode, resets temporal history for each scaler
 that switches and starts a fresh FPS sample. No per-frame file polling is
-needed for this selection. A direct launch passes a fallback
-for games that cannot read the file. FSR4Mac runs the Swift bottle installer in process. The standalone CrossOver
+needed for this selection.
+
+When a sandboxed game starts, direct and native Steam launches pass the
+current selection in the environment. A game loading the provider itself
+defaults to Full until the manager connects or the game selects a model.
+No launcher needs to pass open files. If the manager quits, the game keeps
+its last selection until the manager reconnects.
+
+FSR4Mac runs the Swift bottle installer in process. The standalone CrossOver
 ZIP exposes the same installer through the `fsr4-bottle` command. Both stage and sign
 a copy of the local framework and verify the binary and hook signatures.
 When Rosetta is present, a separate Intel process also verifies that the hook loads.
@@ -312,7 +324,7 @@ for per-process control. FSR4Mac registers `Contents/Resources/MFXSwitch`
 by default and switches to `Contents/Resources/MFXSwitchANR`
 after ANR import. Both variants use the same universal hook as the manager.
 Without an explicit `FSR4_ROOT`, the packaged hook finds its assets relative
-to the loaded library. It reads `~/Library/Application Support/fsr4-native-macos/override-mode`
+to the loaded library. Outside the sandbox it reads `~/Library/Application Support/fsr4-native-macos/override-mode`
 at startup, follows changes during play and defaults to Full. The standalone builder omits the registration
 manifest. Test a packaged app with
 `tests/installer/mfxswitch/test.sh "/path/to/FSR4Mac.app"`.
