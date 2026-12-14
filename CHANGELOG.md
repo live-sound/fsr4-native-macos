@@ -1,5 +1,10 @@
 # Releases
 
+## v4.8.1 (2026-12-13)
+
+- Restore live upscaler switching and activity reporting in sandboxed Mac games.
+- [Download and upgrade instructions](docs/releases/v4.8.1.md)
+
 ## v4.8 (2026-12-13)
 
 - FSR4Mac manages native games, Steam, NotProton and CrossOver bottles.

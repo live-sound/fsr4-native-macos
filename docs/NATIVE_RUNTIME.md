@@ -11,7 +11,7 @@ Metal compiles device-specific pipelines at runtime without external developer t
 
 ## Manager build
 
-Run `python3 tools/installer/build_app.py 4.8 --out build/launcher` in a prepared checkout.
+Run `python3 tools/installer/build_app.py 4.8.1 --out build/launcher` in a prepared checkout.
 The app packages the current working tree. It includes Full and Lite for the 1080 and 2160 tiers, both normal
 and Ultra Performance networks and all 16 combinations of the four binary
 input flags for linear color. The unified game and bottle list launches Mac games directly and
@@ -32,8 +32,8 @@ once per checkout. Keep generated data under the ignored `build/` folder.
 
 ```sh
 python3 tools/fsr412/import_model.py --dll /path/to/amdvkffx64.dll --with-shaders
-GH_REPO=OWNER/REPO make release INSTALLER_VERSION=v4.8
-python3 tools/installer/release.py v4.8 --check-repo OWNER/REPO
+GH_REPO=OWNER/REPO make release INSTALLER_VERSION=v4.8.1
+python3 tools/installer/release.py v4.8.1 --check-repo OWNER/REPO
 (cd dist/release && shasum -a 256 -c SHA256SUMS)
 ```
 
@@ -68,7 +68,7 @@ The version is an example. The release target runs the installer tests and
 builds from the current commit. It validates the extracted app signature,
 universal libraries, manifests, Mac override modes, iOS linking and resource
 copy, compares the embedded CrossOver files with a temporary test package
-and verifies the DMG. It writes `FSR4-Installer-v4.8.dmg`, `FSR4-Mac-v4.8.zip`
+and verifies the DMG. It writes `FSR4-Installer-v4.8.1.dmg`, `FSR4-Mac-v4.8.1.zip`
 and `SHA256SUMS` under `dist/release/`.
 The app in the DMG and Mac ZIP includes the iOS SDK. ANR assets are imported
 separately. Signing is ad hoc. The command does not notarize, tag or publish.

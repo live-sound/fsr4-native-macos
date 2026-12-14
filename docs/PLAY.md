@@ -1,6 +1,6 @@
 # Set up a game in FSR4Mac
 
-[Download the DMG or Mac ZIP](https://github.com/pikandchute/fsr4-native-macos/releases/tag/crossover-v4.8).
+[Download the DMG or Mac ZIP](https://github.com/pikandchute/fsr4-native-macos/releases/tag/crossover-v4.8.1).
 Move **FSR4Mac** to **Applications**, open it and choose **FSR 4 Full** or
 **FSR 4 Lite**.
 
