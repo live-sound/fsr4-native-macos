@@ -323,6 +323,13 @@ See [optional upscaler model selection](MFXSWITCH.md#optional-macos-upscaler-mod
 for per-process control. FSR4Mac registers `Contents/Resources/MFXSwitch`
 by default and switches to `Contents/Resources/MFXSwitchANR`
 after ANR import. Both variants use the same universal hook as the manager.
+
+For shared installations in `/Applications`, FSR4Mac prefers the machine registry
+when writable. It keeps existing user registrations and defaults in the user
+scope. Private installations, ANR imports and installations without machine
+write access register per user. Importing ANR leaves the machine manifest
+unchanged. Unregistering follows the [MFXSwitch replacement rules](MFXSWITCH.md#unregistering-a-provider).
+
 Without an explicit `FSR4_ROOT`, the packaged hook finds its assets relative
 to the loaded library. Outside the sandbox it reads `~/Library/Application Support/fsr4-native-macos/override-mode`
 at startup, follows changes during play and defaults to Full. The standalone builder omits the registration
